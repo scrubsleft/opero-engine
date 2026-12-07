@@ -6,6 +6,9 @@ on:
         description: Optional UTC opening of a 30-minute manual validation window
         type: string
         required: false
+  push:
+    branches: [qa/opero-supervision-shadow]
+    paths: ['.github/workflows/supervision-shadow.yml']
 permissions:
   actions: read
 concurrency:
@@ -13,7 +16,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   inspect:
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'scrubsleft/opero-engine'
+    if: github.repository == 'scrubsleft/opero-engine' && ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') || (github.event_name == 'push' && github.ref == 'refs/heads/qa/opero-supervision-shadow'))
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
