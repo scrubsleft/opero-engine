@@ -1,0 +1,55 @@
+name: Offline validation
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: opero-offline-validation
+  cancel-in-progress: false
+jobs:
+  verify:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'scrubsleft/opero-engine'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Validate source configuration
+        shell: bash
+        env:
+          SOURCE_SHA: ${{ vars.OPERO_CHECKPOINT_SHA }}
+        run: |
+          if ! [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo 'Missing immutable source reference.' >&2
+            exit 1
+          fi
+      - name: Read pinned source
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          repository: ${{ secrets.OPERO_SOURCE_REPOSITORY }}
+          token: ${{ secrets.OPERO_SOURCE_READ_TOKEN }}
+          ref: ${{ vars.OPERO_CHECKPOINT_SHA }}
+          path: source
+          fetch-depth: 1
+          persist-credentials: false
+          submodules: false
+          lfs: false
+      - name: Set up Python
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: "3.12"
+      - name: Run offline tests
+        working-directory: source
+        shell: bash
+        env:
+          PYTHONDONTWRITEBYTECODE: "1"
+          SOURCE_SHA: ${{ vars.OPERO_CHECKPOINT_SHA }}
+        run: |
+          if [[ "$(git rev-parse HEAD 2>/dev/null)" != "$SOURCE_SHA" ]]; then
+            echo 'Source revision did not match the reviewed pin.' >&2
+            exit 1
+          fi
+          if python -m unittest discover -s tools/opero_checkpoint -p 'test_*.py' >/dev/null 2>&1; then
+            echo 'Offline validation passed.' >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo 'Offline validation failed.' >&2
+            exit 1
+          fi
