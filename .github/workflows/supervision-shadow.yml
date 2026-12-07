@@ -6,6 +6,10 @@ on:
         description: Optional UTC opening of a 30-minute manual validation window
         type: string
         required: false
+  workflow_run:
+    workflows: ["Offline validation"]
+    types: [completed]
+    branches: [main]
   push:
     branches: [qa/opero-supervision-shadow]
     paths: ['.github/workflows/supervision-shadow.yml']
@@ -16,7 +20,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   inspect:
-    if: github.repository == 'scrubsleft/opero-engine' && ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') || (github.event_name == 'push' && github.ref == 'refs/heads/qa/opero-supervision-shadow'))
+    if: github.repository == 'scrubsleft/opero-engine' && ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') || (github.event_name == 'push' && github.ref == 'refs/heads/qa/opero-supervision-shadow') || (github.event_name == 'workflow_run' && github.event.workflow_run.head_repository.full_name == 'scrubsleft/opero-engine' && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.event == 'workflow_dispatch' && contains(fromJSON('["failure","timed_out","action_required","startup_failure"]'), github.event.workflow_run.conclusion)))
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
@@ -68,6 +72,18 @@ jobs:
                   state = "NOT_SUCCESS"
               return state, "NOT_CONFIGURED" if expected is None else state
           
+          def completed_event(payload):
+              run = payload.get("workflow_run")
+              if not isinstance(run, dict):
+                  return "IGNORED"
+              repository = run.get("head_repository")
+              if (payload.get("action") != "completed" or run.get("status") != "completed"
+                  or run.get("name") != "Offline validation" or run.get("event") != "workflow_dispatch"
+                  or run.get("head_branch") != "main" or not isinstance(repository, dict)
+                  or repository.get("full_name") != "scrubsleft/opero-engine"):
+                  return "IGNORED"
+              return "FAILURE_OBSERVED" if run.get("conclusion") in FAILURE else "IGNORED"
+
           class Checks(unittest.TestCase):
               now = timestamp("2026-12-07T21:30:00Z")
               due = timestamp("2026-12-07T21:00:00Z")
@@ -99,11 +115,34 @@ jobs:
                   retry = self.fixture("2026-12-07T21:06:00Z", identifier=2)
                   self.assertEqual(inspect([retry, first], self.now, self.due), ("SUCCESS", "SUCCESS"))
           
+              def test_failure_event(self):
+                  run = dict(self.fixture(outcome="failure"), name="Offline validation",
+                             head_repository={"full_name": "scrubsleft/opero-engine"})
+                  self.assertEqual(completed_event({"action": "completed", "workflow_run": run}), "FAILURE_OBSERVED")
+                  for changes in ({"head_repository": {"full_name":"another/opero-engine"}},
+                                  {"conclusion": "success"}, {"head_branch": "qa"},
+                                  {"event": "pull_request"}, {"name": "Another workflow"}):
+                      self.assertEqual(completed_event({"action": "completed", "workflow_run": dict(run, **changes)}), "IGNORED")
+
           def main():
               suite = unittest.defaultTestLoader.loadTestsFromTestCase(Checks)
               if not unittest.TextTestRunner().run(suite).wasSuccessful():
                   raise SystemExit(1)
               summary = os.environ["GITHUB_STEP_SUMMARY"]
+              if os.environ.get("GITHUB_EVENT_NAME") == "workflow_run":
+                  try:
+                      with open(os.environ["GITHUB_EVENT_PATH"], "rb") as event:
+                          raw = event.read(2_000_001)
+                      if len(raw) > 2_000_000:
+                          raise ValueError("metadata too large")
+                      state = completed_event(json.loads(raw))
+                  except (OSError, ValueError, TypeError, KeyError, AttributeError):
+                      state = "METADATA_UNAVAILABLE"
+                  with open(summary, "a", encoding="utf-8") as out:
+                      out.write(f"### OPERO public validation event\n\n- Outcome: `{state}`\n")
+                  if state in {"FAILURE_OBSERVED", "METADATA_UNAVAILABLE"}:
+                      raise SystemExit(1)
+                  return
               expected_raw = os.environ.get("EXPECTED_UTC", "").strip()
               if expected_raw:
                   try:
