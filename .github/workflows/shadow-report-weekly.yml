@@ -1,0 +1,41 @@
+name: Shadow report weekly
+
+on:
+  schedule:
+    - cron: "15 7 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  shadow-report:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Fetch shadow report
+        env:
+          OPS_CRON_TOKEN: ${{ secrets.OPS_CRON_TOKEN }}
+        run: |
+          if [ -z "$OPS_CRON_TOKEN" ]; then
+            echo "::error::Secret OPS_CRON_TOKEN mancante su opero-engine"
+            exit 1
+          fi
+          curl -fsS -H "Authorization: Bearer $OPS_CRON_TOKEN" \
+            "https://api-stp.operoapp.it/api/book/ops/shadow-report" -o shadow-report.json
+          python3 - <<'PY'
+          import json
+          report = json.load(open("shadow-report.json"))
+          print("decision:", report.get("decision"))
+          print("cohort_n:", report.get("cohort_n"))
+          print("excluded:", report.get("excluded"))
+          print("clv_n:", report.get("clv_n"), "clv_mean:", report.get("clv_mean"), "clv_ci95:", report.get("clv_ci95"))
+          print("acceptance_criteria:", report.get("acceptance_criteria"))
+          if report.get("decision") == "PROMOTION_CANDIDATE":
+              print("::notice::Criteri shadow PASS: candidato promozione, decisione umana richiesta")
+          PY
+      - name: Upload report
+        uses: actions/upload-artifact@v4
+        with:
+          name: shadow-report
+          path: shadow-report.json
+          retention-days: 90
