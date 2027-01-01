@@ -10,32 +10,34 @@ permissions:
 
 jobs:
   shadow-report:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - name: Fetch shadow report
         env:
           OPS_CRON_TOKEN: ${{ secrets.OPS_CRON_TOKEN }}
         run: |
           if [ -z "$OPS_CRON_TOKEN" ]; then
-            echo "::error::Secret OPS_CRON_TOKEN mancante su opero-engine"
+            echo "OPS_CRON_TOKEN secret missing"
             exit 1
           fi
-          status=$(curl -sS -w "%{http_code}" -H "Authorization: Bearer $OPS_CRON_TOKEN" \
-            "https://api-stp.operoapp.it/api/book/ops/shadow-report" -o shadow-report.json)
-      echo "HTTP status: $status"
-      if [ "$status" != "200" ]; then
-        echo "Response body:"
-        cat shadow-report.json
-        exit 1
-      fi
+          status=$(curl -sS -w "%{http_code}" -H "Authorization: Bearer $OPS_CRON_TOKEN" "https://api-stp.operoapp.it/api/book/ops/shadow-report" -o shadow-report.json)
+          echo "HTTP status $status"
+          if [ "$status" != "200" ]; then
+            cat shadow-report.json
+            exit 1
+          fi
+      - name: Print decision
+        run: |
           python3 - <<'PY'
           import json
           report = json.load(open("shadow-report.json"))
-          print("decision:", report.get("decision"))
-          print("cohort_n:", report.get("cohort_n"))
-          print("excluded:", report.get("excluded"))
-          print("clv_n:", report.get("clv_n"), "clv_mean:", report.get("clv_mean"), "clv_ci95:", report.get("clv_ci95"))
-          print("acceptance_criteria:", report.get("acceptance_criteria"))
+          print("decision", report.get("decision"))
+          cohort = report.get("cohort") or {}
+          print("cohort_n", cohort.get("n"), "excluded", cohort.get("excluded"))
+          clv = report.get("clv") or {}
+          print("clv_n", clv.get("n"), "clv_mean", clv.get("mean"), "clv_ci95", clv.get("ci95"))
+          print("acceptance_criteria", json.dumps(report.get("acceptance_criteria")))
           if report.get("decision") == "PROMOTION_CANDIDATE":
-              print("::notice::Criteri shadow PASS: candidato promozione, decisione umana richiesta")
+              print("::notice::Shadow report PROMOTION_CANDIDATE - human decision required")
           PY
