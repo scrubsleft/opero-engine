@@ -20,8 +20,14 @@ jobs:
             echo "::error::Secret OPS_CRON_TOKEN mancante su opero-engine"
             exit 1
           fi
-          curl -fsS -H "Authorization: Bearer $OPS_CRON_TOKEN" \
-            "https://api-stp.operoapp.it/api/book/ops/shadow-report" -o shadow-report.json
+          status=$(curl -sS -w "%{http_code}" -H "Authorization: Bearer $OPS_CRON_TOKEN" \
+            "https://api-stp.operoapp.it/api/book/ops/shadow-report" -o shadow-report.json)
+      echo "HTTP status: $status"
+      if [ "$status" != "200" ]; then
+        echo "Response body:"
+        cat shadow-report.json
+        exit 1
+      fi
           python3 - <<'PY'
           import json
           report = json.load(open("shadow-report.json"))
