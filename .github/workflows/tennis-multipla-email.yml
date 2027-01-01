@@ -97,8 +97,8 @@ jobs:
                   units_txt = f"Unità {units:+.2f}" if units is not None else "Unità: non disponibili"
                   out += (
                       f"<div style='font-family:Arial,sans-serif;background:#ffffff;border:1px solid #e5e7eb;border-left:6px solid {color};border-radius:12px;padding:14px;margin:10px 0;box-sizing:border-box;width:100%'>"
-                      f"<div style='display:flex;justify-content:space-between;gap:8px'><b style='font-size:16px'>{esc(mercato(r))}</b>"
-                      f"<span style='color:{color};font-weight:700;font-size:12px;letter-spacing:.05em'>{label}</span></div>"
+                      f"<div style='display:block'><b style='display:block;font-size:16px;line-height:1.3;overflow-wrap:break-word'>{esc(mercato(r))}</b>"
+                      f"<span style='display:block;margin-top:4px;color:{color};font-weight:700;font-size:12px;letter-spacing:.05em'>{label}</span></div>"
                       f"<div style='margin-top:8px;line-height:1.5;font-size:14px;color:#111827'>Soglia {fmt2(r.get('threshold'))}<br>"
                       f"Quota media {fmt2(r.get('avg_odds'))} · Profitto netto {fmt2(r.get('net'))} · Rendimento {fmt2(r.get('roi'))}<br>"
                       f"Affidabilità {fmt2(r.get('wilson_lower'))} · Chiuse {esc(r.get('closed'))}</div>"
