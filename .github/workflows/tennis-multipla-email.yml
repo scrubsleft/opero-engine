@@ -19,7 +19,7 @@ jobs:
           RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
         run: |
           python3 - <<'PY'
-          import html, json, os, urllib.error, urllib.request
+          import html, json, os, re, urllib.error, urllib.request
           req = urllib.request.Request("https://api-stp.operoapp.it/api/book/ops/stp-auto-calibration/status", headers={"Authorization": "Bearer " + os.environ["OPS_CRON_TOKEN"]})
           data = json.load(urllib.request.urlopen(req, timeout=60))
           print(json.dumps(data)[:2000])
@@ -38,47 +38,78 @@ jobs:
               return None
           def esc(v):
               return html.escape("" if v is None else str(v))
+          def fmt2(v):
+              # Tutte le quote mostrate: sempre 2 decimali (%.2f).
+              try:
+                  return f"{float(v):.2f}"
+              except (TypeError, ValueError):
+                  return "—"
+          def mercato(r):
+              # Mercati in nomenclatura Bet365 IT pulita (Vincente, Handicap, Totale,
+              # Totale squadra, Set, Game): nelle schede mai ID tecnici, codici regola
+              # o testo inglese; label/config_id/variant servono solo per il riconoscimento.
+              s = re.sub(r"[^a-z0-9]+", " ", " ".join(str(r.get(k) or "") for k in ("label", "config_id", "variant")).lower())
+              regole = [
+                  (r"\b(team|player|home|away) total\b|\btotale (squadra|giocatore)\b", "Totale squadra"),
+                  (r"\b(handicap|spread)\b.*\bsets?\b|\bsets?\b.*\b(handicap|spread)\b", "Handicap Set"),
+                  (r"\b(handicap|spread)\b.*\bgames?\b|\bgames?\b.*\b(handicap|spread)\b", "Handicap Game"),
+                  (r"\btotal games?\b|\bgames? total\b|\btotale game\b", "Totale Game"),
+                  (r"\btotal sets?\b|\bsets? total\b|\btotale set\b", "Totale Set"),
+                  (r"\bset winner\b|\bwin a set\b|\bvincente set\b", "Vincente Set"),
+                  (r"\bgame winner\b|\bvincente game\b", "Vincente Game"),
+                  (r"\b(handicap|spread)\b", "Handicap"),
+                  (r"\b(total|totale|over under)\b", "Totale"),
+                  (r"\b(moneyline|match winner|winner|vincente|ml)\b", "Vincente"),
+                  (r"\bsets?\b", "Set"),
+                  (r"\bgames?\b", "Game"),
+              ]
+              nome = next((n for p, n in regole if re.search(p, s)), "Mercato")
+              if re.search(r"\bover\b", s) and not re.search(r"\bunder\b", s):
+                  nome += " Over"
+              elif re.search(r"\bunder\b", s) and not re.search(r"\bover\b", s):
+                  nome += " Under"
+              return nome
           def cards(title, rows):
               out = f"<h2 style='font-family:Arial,sans-serif;font-size:20px;margin:24px 0 8px'>{esc(title)}</h2>"
               if not rows:
-                  return out + "<p style='font-family:Arial,sans-serif'>Nessuna config</p>"
+                  return out + "<p style='font-family:Arial,sans-serif'>Nessuna scheda</p>"
               for r in rows:
                   status = str(r.get("status") or r.get("result") or r.get("outcome") or "PENDING").upper()
                   if status in ("WIN", "WON", "VINTA", "VINTO"):
-                      label, color = "WIN", "#16a34a"
+                      label, color = "VINTA", "#16a34a"
                   elif status in ("LOSE", "LOST", "PERSA", "PERSO"):
-                      label, color = "LOSE", "#dc2626"
+                      label, color = "PERSA", "#dc2626"
                   else:
-                      label, color = "PENDING", "#9ca3af"
+                      label, color = "IN ATTESA", "#9ca3af"
                   wins = pick(r, ("wins", "won", "win_count", "vinte"))
                   losses = pick(r, ("losses", "lost", "lose_count", "perse"))
                   closed = pick(r, ("closed", "chiuse"))
-                  if wins is not None and losses is None and closed is not None:
-                      losses = closed - wins
-                  if losses is not None and wins is None and closed is not None:
+                  if wins is None and closed is not None and losses is not None:
                       wins = closed - losses
-                  if wins is not None and losses is not None and (wins + losses) > 0:
+                  if losses is None and closed is not None and wins is not None:
+                      losses = closed - wins
+                  if wins is not None and losses is not None and wins + losses > 0:
                       total = wins + losses
-                      perc = f"Vinte {wins / total * 100:.1f}% ({esc(wins)}) · Perse {losses / total * 100:.1f}% ({esc(losses)})"
+                      perc = f"Vinte {wins / total * 100:.2f}% ({esc(wins)}) · Perse {losses / total * 100:.2f}% ({esc(losses)})"
                   else:
-                      perc = "Vinte/Perse: percentuale non disponibile"
-                  units = pick(r, ("units", "unit", "net_units", "profit_units", "unita", "unità"))
+                      perc = "Vinte/perse non disponibili"
+                  units = pick(r, ("units", "unita", "unità", "profit_units", "net_units"))
                   units_txt = f"Unità {units:+.2f}" if units is not None else "Unità: non disponibili"
                   out += (
                       f"<div style='font-family:Arial,sans-serif;background:#ffffff;border:1px solid #e5e7eb;border-left:6px solid {color};border-radius:12px;padding:14px;margin:10px 0;box-sizing:border-box;width:100%'>"
-                      f"<div style='display:flex;justify-content:space-between;gap:8px'><b style='font-size:16px'>{esc(r.get('label') or r.get('config_id'))}</b>"
+                      f"<div style='display:flex;justify-content:space-between;gap:8px'><b style='font-size:16px'>{esc(mercato(r))}</b>"
                       f"<span style='color:{color};font-weight:700;font-size:12px;letter-spacing:.05em'>{label}</span></div>"
-                      f"<div style='margin-top:8px;line-height:1.5;font-size:14px;color:#111827'>Variante {esc(r.get('variant'))} · soglia {esc(r.get('threshold'))}<br>"
-                      f"Quota media {esc(r.get('avg_odds'))} · Net {esc(r.get('net'))} · ROI {esc(r.get('roi'))}<br>"
-                      f"Wilson lower {esc(r.get('wilson_lower'))} · chiuse {esc(r.get('closed'))}</div>"
+                      f"<div style='margin-top:8px;line-height:1.5;font-size:14px;color:#111827'>Soglia {fmt2(r.get('threshold'))}<br>"
+                      f"Quota media {fmt2(r.get('avg_odds'))} · Profitto netto {fmt2(r.get('net'))} · Rendimento {fmt2(r.get('roi'))}<br>"
+                      f"Affidabilità {fmt2(r.get('wilson_lower'))} · Chiuse {esc(r.get('closed'))}</div>"
                       f"<div style='margin-top:10px;padding-top:10px;border-top:1px solid #e5e7eb;font-size:13px;color:#374151'>{perc}<br>{units_txt}</div></div>"
                   )
               return out
           html_body = (
-              "<div style='margin:0;padding:16px;background:#f9fafb'>"
-              "<div style='max-width:560px;margin:0 auto;width:100%;box-sizing:border-box'>"
-              "<h1 style='font-family:Arial,sans-serif;font-size:22px;line-height:1.25;margin:0 0 8px'>Tennis prematch — multiple AAMS</h1>"
-              + cards("Safe", safe) + cards("Quota", quota) + "</div></div>"
+              "<div style='margin:0;padding:24px 12px;background:#f3f4f6;font-family:Arial,sans-serif;color:#111827'>"
+              "<div style='max-width:680px;margin:0 auto'>"
+              "<h1 style='font-size:24px;margin:0 0 4px'>Tennis prematch — multiple AAMS</h1>"
+              + cards("Prudenti", safe) + cards("Quota", quota) + "</div></div>"
           )
           print("safe", [r.get("config_id") for r in safe], "quota", [r.get("config_id") for r in quota])
           key = os.environ.get("RESEND_API_KEY", "")
