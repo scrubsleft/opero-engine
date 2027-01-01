@@ -19,7 +19,7 @@ jobs:
           RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
         run: |
           python3 - <<'PY'
-          import html, json, os, urllib.request
+          import html, json, os, urllib.error, urllib.request
           req = urllib.request.Request("https://api-stp.operoapp.it/api/book/ops/stp-auto-calibration/status", headers={"Authorization": "Bearer " + os.environ["OPS_CRON_TOKEN"]})
           data = json.load(urllib.request.urlopen(req, timeout=60))
           print(json.dumps(data)[:2000])
@@ -86,6 +86,10 @@ jobs:
               print("RESEND_API_KEY missing, email skipped")
               raise SystemExit(0)
           payload = json.dumps({"from": "OPERO <onboarding@resend.dev>", "to": ["dav.dimauro@gmail.com"], "subject": "Tennis prematch — multiple safe/quota", "html": html_body}).encode()
-          req = urllib.request.Request("https://api.resend.com/emails", data=payload, headers={"Authorization": "Bearer " + key, "Content-Type": "application/json"})
-          print(urllib.request.urlopen(req, timeout=60).status)
+          req = urllib.request.Request("https://api.resend.com/emails", data=payload, headers={"Authorization": "Bearer " + key, "Content-Type": "application/json", "User-Agent": "opero-engine/1.0"})
+          try:
+              print(urllib.request.urlopen(req, timeout=60).status)
+          except urllib.error.HTTPError as e:
+              print(e.code, e.read().decode(errors="replace"))
+              raise SystemExit(1)
           PY
