@@ -33,9 +33,3 @@ jobs:
           if report.get("decision") == "PROMOTION_CANDIDATE":
               print("::notice::Criteri shadow PASS: candidato promozione, decisione umana richiesta")
           PY
-      - name: Upload report
-        uses: actions/upload-artifact@v4
-        with:
-          name: shadow-report
-          path: shadow-report.json
-          retention-days: 90
