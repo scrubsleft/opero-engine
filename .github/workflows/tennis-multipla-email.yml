@@ -43,13 +43,13 @@ jobs:
                   return False
               st = r.get("stats") if isinstance(r.get("stats"), dict) else {}
               cid = r.get("config_id")
-              if not isinstance(cid, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_@.-]*", cid):
+              if not isinstance(cid, str) or not re.fullmatch(r"(?:mkt:)?[A-Za-z0-9][A-Za-z0-9_@.-]*", cid):
                   return False
               losses_raw = st.get("losses", st.get("perse"))
               if isinstance(losses_raw, bool) or not isinstance(losses_raw, (int, float)) or losses_raw != losses_raw or abs(losses_raw) == float("inf") or int(losses_raw) != losses_raw or losses_raw < 0:
                   return False
               net_raw = st.get("net_units")
-              if isinstance(net_raw, bool) or not isinstance(net_raw, (int, float)) or net_raw != net_raw or abs(net_raw) == float("inf"):
+              if any(k in st and (isinstance(st[k], bool) or not isinstance(st[k], (int, float)) or st[k] != st[k] or abs(st[k]) == float("inf")) for k in ("win_rate", "hit_rate", "win_pct", "win_percentage", "roi")) or isinstance(net_raw, bool) or not isinstance(net_raw, (int, float)) or net_raw != net_raw or abs(net_raw) == float("inf"):
                   return False
               n, wins = num(r, "n"), num(r, "wins")
               wilson, net = num(r, "wilson_low"), num(r, "net_units")
@@ -117,7 +117,7 @@ jobs:
               for r in rows:
                   # Scheda aggregata storica, non una giocata singola: niente stato IN ATTESA.
                   label_book = r.get("label") if isinstance(r.get("label"), str) and r.get("label").strip() else r.get("config_label")
-              nome = esc(label_book.strip()) if isinstance(label_book, str) and label_book.strip() else esc(mercato(r))
+                  nome = esc(label_book.strip()) if isinstance(label_book, str) and label_book.strip() else esc(mercato(r))
                   st = r.get("stats") or {}
                   wins = pick(r, ["wins", "vinte", "won"])
                   losses = pick(r, ["losses", "perse", "lost"])
