@@ -54,7 +54,7 @@ jobs:
                   return False
               if not (-n <= net <= n * (avg - 1) + n * 0.01 + 0.01 and roi >= -1 and 1 < avg <= 1000):
                   return False
-              # ROI (%) coerente con le unità nette su n giocate da 1 unità.
+              # ROI frazionario BOOK (1.2 = +120%; wilson 0.8865 = 88.65%) coerente con le unità nette su n giocate da 1 unità.
               if abs(roi - net / n) > 0.01:
                   return False
               losses = st.get("losses", st.get("perse"))
@@ -120,7 +120,7 @@ jobs:
                       closed = wins + losses
                   total = wins + losses
                   perc = f"Storico: chiuse {esc(int(closed))} · Vinte {wins / total * 100:.2f}% ({esc(int(wins))}) · Perse {losses / total * 100:.2f}% ({esc(int(losses))})"
-                  units_txt = f"Unità nette {num(r, 'net_units'):+.2f} · ROI {num(r, 'roi'):+.2f}% · Wilson (limite inferiore) {num(r, 'wilson_low') * 100:.2f}%"
+                  units_txt = f"Unità nette {num(r, 'net_units'):+.2f} · ROI {num(r, 'roi') * 100:+.2f}% · Wilson (limite inferiore) {num(r, 'wilson_low') * 100:.2f}%"
                   out += (f"<div style='font-family:Arial,sans-serif;border:1px solid #e5e7eb;border-left:6px solid #2563eb;border-radius:12px;padding:16px;margin:14px 0;background:#fff'>"
                       f"<div style='display:flex;justify-content:space-between;gap:12px;align-items:start'><b>{nome}</b>"
                       f"<span style='font-size:12px;font-weight:700;color:#2563eb'>STORICO AGGREGATO</span></div>"
