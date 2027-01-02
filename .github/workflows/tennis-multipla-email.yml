@@ -28,99 +28,108 @@ jobs:
           def num(r, k):
               v = (r.get("stats") or {}).get(k) if isinstance(r.get("stats"), dict) else None
               return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) and v == v and abs(v) != float("inf") else -999
-          eligible = lambda r: isinstance(r, dict) and num(r, "n") >= 30 and num(r, "n") == int(num(r, "n")) and 0 <= num(r, "wins") <= num(r, "n") and num(r, "wins") == int(num(r, "wins")) and 0 <= num(r, "wilson_low") <= 1 and num(r, "net_units") >= -num(r, "n") and num(r, "roi") >= -100 and num(r, "avg_odds") > 1
+          def sentinel(v):
+              # -999 è il valore sentinella di dato mancante/non valido, in qualsiasi campo.
+              if isinstance(v, dict):
+                  return any(sentinel(x) for x in v.values())
+              if isinstance(v, (list, tuple)):
+                  return any(sentinel(x) for x in v)
+              if isinstance(v, str):
+                  return v.strip() in ("-999", "-999.0", "-999.00")
+              return isinstance(v, (int, float)) and not isinstance(v, bool) and v == -999
+          def eligible(r):
+              # Escludi righe incoerenti o con sentinella -999.
+              if not isinstance(r, dict) or sentinel(r):
+                  return False
+              st = r.get("stats") if isinstance(r.get("stats"), dict) else {}
+              n, wins = num(r, "n"), num(r, "wins")
+              wilson, net = num(r, "wilson_low"), num(r, "net_units")
+              roi, avg = num(r, "roi"), num(r, "avg_odds")
+              thr = r.get("threshold")
+              if not (isinstance(thr, (int, float)) and not isinstance(thr, bool) and thr == thr and abs(thr) != float("inf") and thr > 0):
+                  return False
+              if not (n >= 30 and n == int(n) and 0 <= wins <= n and wins == int(wins)):
+                  return False
+              if not (0 <= wilson <= 1 and wilson <= wins / n + 0.001):
+                  return False
+              if not (-n <= net <= n * (avg - 1) + n * 0.01 + 0.01 and roi >= -100 and 1 < avg <= 1000):
+                  return False
+              # ROI (%) coerente con le unità nette su n giocate da 1 unità.
+              if abs(roi - net / n * 100) > 1.0:
+                  return False
+              losses = st.get("losses", st.get("perse"))
+              if losses is not None and losses != n - wins:
+                  return False
+              for k in ("win_rate", "hit_rate", "win_pct", "win_percentage"):
+                  if k in st:
+                      wr = st[k]
+                      if not (isinstance(wr, (int, float)) and not isinstance(wr, bool)) or min(abs(wr - wins / n), abs(wr - wins / n * 100)) > 1.0:
+                          return False
+              return True
           rows = [r for r in table if eligible(r)]; safe = sorted(rows, key=lambda r: (-num(r, "wilson_low"), -num(r, "net_units"), str(r.get("config_id") or "")))[:3]; quota = sorted(rows, key=lambda r: (-num(r, "avg_odds"), -num(r, "wilson_low"), str(r.get("config_id") or "")))[:3]
           def pick(r, keys):
+              st = r.get("stats") if isinstance(r, dict) else None
               for k in keys:
-                  v = (r.get("stats") or {}).get(k) if isinstance(r.get("stats"), dict) else None
-                  if isinstance(v, (int, float)):
+                  v = (st or {}).get(k)
+                  if isinstance(v, (int, float)) and v == v and abs(v) != float("inf"):
                       return v
               return None
           def esc(v):
               return html.escape("" if v is None else str(v))
           def fmt2(v):
-              # Tutte le quote mostrate: sempre 2 decimali (%.2f).
+              # mai None/nan/inf nel testo email: solo numeri a 2 decimali o trattino.
               try:
-                  return f"{float(v):.2f}"
+                  return f"{float(v):.2f}" if float(v) == float(v) and abs(float(v)) != float("inf") else "—"
               except (TypeError, ValueError):
                   return "—"
           def mercato(r):
-              # Mercati in nomenclatura Bet365 IT pulita (Vincente, Handicap, Totale,
-              # Totale squadra, Set, Game): nelle schede mai ID tecnici, codici regola
-              # o testo inglese; label/config_id/variant servono solo per il riconoscimento.
-              s = re.sub(r"[^a-z0-9]+", " ", " ".join(str(r.get(k) or "") for k in ("label", "config_id", "variant")).lower())
-              regole = [
-                  (r"\b(team|player|home|away) total\b|\btotale (squadra|giocatore)\b", "Totale squadra"),
-                  (r"\b(handicap|spread)\b.*\bsets?\b|\bsets?\b.*\b(handicap|spread)\b", "Handicap Set"),
-                  (r"\b(handicap|spread)\b.*\bgames?\b|\bgames?\b.*\b(handicap|spread)\b", "Handicap Game"),
-                  (r"\btotal games?\b|\bgames? total\b|\btotale game\b", "Totale Game"),
-                  (r"\btotal sets?\b|\bsets? total\b|\btotale set\b", "Totale Set"),
-                  (r"\bset winner\b|\bwin a set\b|\bvincente set\b", "Vincente Set"),
-                  (r"\bgame winner\b|\bvincente game\b", "Vincente Game"),
-                  (r"\b(handicap|spread)\b", "Handicap"),
-                  (r"\b(total|totale|over under)\b", "Totale"),
-                  (r"\b(moneyline|match winner|winner|vincente|ml)\b", "Vincente"),
-                  (r"\bsets?\b", "Set"),
-                  (r"\bgames?\b", "Game"),
-              ]
-              nome = next((n for p, n in regole if re.search(p, s)), "Mercato")
-              if re.search(r"\bover\b", s) and not re.search(r"\bunder\b", s):
-                  nome += " Over"
-              elif re.search(r"\bunder\b", s) and not re.search(r"\bover\b", s):
-                  nome += " Under"
-              return nome
+              # Mai ID tecnici o inglese nelle schede: solo nome mercato in italiano.
+              raw = " ".join(str(r.get(k, "")) for k in ("label", "name", "market", "mercato", "config", "config_id")).lower()
+              regole = [(r"total_games|totale_game|over_under_games|over/under.*game|games?_total", "Totale game"), (r"total_sets|totale_set|over_under_sets|over/under.*set|sets?_total", "Totale set"), (r"handicap", "Handicap game"), (r"match_winner|vincente|winner|moneyline|h2h|1x2", "Vincente match"), (r"over|under|total|totale", "Totale game")]
+              return next((nome for pat, nome in regole if re.search(pat, raw)), "Vincente match")
           def cards(title, rows):
               out = f"<h2 style='font-family:Arial,sans-serif;font-size:20px;margin:24px 0 8px'>{esc(title)}</h2>"
               if not rows:
-                  return out + "<p style='font-family:Arial,sans-serif'>NOT_EVALUABLE — nessuna configurazione con almeno 30 chiuse</p>"
+                  return out + "<p style='font-family:Arial,sans-serif;color:#6b7280'>NOT_EVALUABLE: nessuna riga idonea (n≥30, dati completi).</p>"
               for r in rows:
-                  status = str(r.get("status") or r.get("result") or r.get("outcome") or "PENDING").upper()
-                  if status in ("WIN", "WON", "VINTA", "VINTO"):
-                      label, color = "VINTA", "#16a34a"
-                  elif status in ("LOSE", "LOST", "PERSA", "PERSO"):
-                      label, color = "PERSA", "#dc2626"
-                  else:
-                      label, color = "IN ATTESA", "#9ca3af"
-                  st = r.get("stats") if isinstance(r.get("stats"), dict) else {}; wins = st.get("wins")
-                  losses = (st.get("n") - wins) if isinstance(st.get("n"), (int, float)) and isinstance(wins, (int, float)) else None
-                  closed = st.get("n")
-                  if wins is None and closed is not None and losses is not None:
-                      wins = closed - losses
-                  if losses is None and closed is not None and wins is not None:
-                      losses = closed - wins
-                  if wins is not None and losses is not None and wins + losses > 0:
-                      total = wins + losses
-                      perc = f"Vinte {wins / total * 100:.2f}% ({esc(wins)}) · Perse {losses / total * 100:.2f}% ({esc(losses)})"
-                  else:
-                      perc = "Vinte/perse non disponibili"
-                  units = st.get("net_units")
-                  units_txt = f"Unità {units:+.2f}" if units is not None else "Unità: non disponibili"
-                  out += (
-                      f"<div style='font-family:Arial,sans-serif;background:#ffffff;border:1px solid #e5e7eb;border-left:6px solid {color};border-radius:12px;padding:14px;margin:10px 0;box-sizing:border-box;width:100%'>"
-                      f"<div style='display:block'><b style='display:block;font-size:16px;line-height:1.3;overflow-wrap:break-word'>{esc(mercato(r))}</b>"
-                      f"<span style='display:block;margin-top:4px;color:{color};font-weight:700;font-size:12px;letter-spacing:.05em'>{label}</span></div>"
-                      f"<div style='margin-top:8px;line-height:1.5;font-size:14px;color:#111827'>Soglia {fmt2(r.get('threshold'))}<br>"
-                      f"Quota media {fmt2(st.get('avg_odds'))} · Profitto netto {fmt2(st.get('net_units'))} · Rendimento {fmt2(st.get('roi'))}<br>"
-                      f"Affidabilità {fmt2(st.get('wilson_low'))} · Chiuse {esc(st.get('n'))}</div>"
-                      f"<div style='margin-top:10px;padding-top:10px;border-top:1px solid #e5e7eb;font-size:13px;color:#374151'>{perc}<br>{units_txt}</div></div>"
-                  )
+                  # Scheda aggregata storica, non una giocata singola: niente stato IN ATTESA.
+                  nome = esc(mercato(r))
+                  st = r.get("stats") or {}
+                  wins = pick(r, ["wins", "vinte", "won"])
+                  losses = pick(r, ["losses", "perse", "lost"])
+                  if wins is None or losses is None or (wins + losses) <= 0:
+                      total = num(r, "n")
+                      wins = num(r, "wins") if wins is None else wins
+                      losses = max(total - wins, 0)
+                  closed = pick(r, ["n", "chiuse", "closed", "settled"])
+                  if closed is None:
+                      closed = wins + losses
+                  total = wins + losses
+                  perc = f"Storico: chiuse {esc(int(closed))} · Vinte {wins / total * 100:.2f}% ({esc(int(wins))}) · Perse {losses / total * 100:.2f}% ({esc(int(losses))})"
+                  units_txt = f"Unità nette {num(r, 'net_units'):+.2f} · ROI {num(r, 'roi'):+.2f}% · Wilson (limite inferiore) {num(r, 'wilson_low') * 100:.2f}%"
+                  out += f"""<div style="border:1px solid #e5e7eb;border-left:6px solid #2563eb;border-radius:12px;padding:16px;margin:14px 0;background:#fff">
+                    <div style="display:flex;justify-content:space-between;gap:12px;align-items:start">
+                      <div style="font-size:19px;font-weight:700;color:#111827">{nome}</div>
+                      <span style="font-size:12px;font-weight:700;color:#2563eb">STORICO AGGREGATO</span>
+                    </div>
+                    <div style="margin-top:10px;color:#374151;line-height:1.7">
+                      Soglia <b>{fmt2(r.get('threshold'))}</b> · Quota media <b>{fmt2(st.get('avg_odds'))}</b><br>
+                      {perc}<br>{esc(units_txt)}
+                    </div>
+                  </div>"""
               return out
-          html_body = (
-              "<div style='margin:0;padding:24px 12px;background:#f3f4f6;font-family:Arial,sans-serif;color:#111827'>"
-              "<div style='max-width:680px;margin:0 auto'>"
-              "<h1 style='font-size:24px;margin:0 0 4px'>Tennis prematch — multiple AAMS</h1>"
-              + cards("Prudenti", safe) + cards("Quota", quota) + "</div></div>"
-          )
-          print("safe", len(safe), "quota", len(quota), "eligible", len(rows))
+          html_body = "<div style='font-family:Arial,sans-serif;max-width:640px;margin:auto;color:#111827'><h1 style='font-size:22px'>🎾 Tennis multipla</h1>" + cards("Prudenti (SAFE) · top 3 per Wilson (n≥30)", safe) + cards("Quota · top 3 per quota media (n≥30)", quota) + "</div>"
+          print(f"safe={len(safe)} quota={len(quota)} eligible={len(rows)}")
           key = os.environ.get("RESEND_API_KEY", "")
           if not key:
-              print("RESEND_API_KEY missing, email skipped")
+              print("RESEND_API_KEY non configurata; email non inviata")
               raise SystemExit(0)
-          payload = json.dumps({"from": "OPERO <onboarding@resend.dev>", "to": ["dav.dimauro@gmail.com"], "subject": "Tennis prematch — multiple safe/quota", "html": html_body}).encode()
+          payload = json.dumps({"from": "OPERO <onboarding@resend.dev>", "to": ["dav.dimauro@gmail.com"], "subject": "Tennis prematch — multipla SAFE", "html": html_body}).encode()
           req = urllib.request.Request("https://api.resend.com/emails", data=payload, headers={"Authorization": "Bearer " + key, "Content-Type": "application/json", "User-Agent": "opero-engine/1.0"})
           try:
-              print(urllib.request.urlopen(req, timeout=60).status)
+              print("resend", urllib.request.urlopen(req, timeout=60).status)
           except urllib.error.HTTPError as e:
-              print(e.code, e.read().decode(errors="replace"))
+              # Solo lo status: mai payload o body di errore nei log.
+              print("resend error", e.code)
               raise SystemExit(1)
           PY
