@@ -52,10 +52,10 @@ jobs:
                   return False
               if not (0 <= wilson <= 1 and wilson <= wins / n + 0.001):
                   return False
-              if not (-n <= net <= n * (avg - 1) + n * 0.01 + 0.01 and roi >= -100 and 1 < avg <= 1000):
+              if not (-n <= net <= n * (avg - 1) + n * 0.01 + 0.01 and roi >= -1 and 1 < avg <= 1000):
                   return False
               # ROI (%) coerente con le unità nette su n giocate da 1 unità.
-              if abs(roi - net / n * 100) > 1.0:
+              if abs(roi - net / n) > 0.01:
                   return False
               losses = st.get("losses", st.get("perse"))
               if losses is not None and losses != n - wins:
