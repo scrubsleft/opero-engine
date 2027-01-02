@@ -42,6 +42,15 @@ jobs:
               if not isinstance(r, dict) or sentinel(r):
                   return False
               st = r.get("stats") if isinstance(r.get("stats"), dict) else {}
+              cid = r.get("config_id")
+              if not isinstance(cid, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_@.-]*", cid):
+                  return False
+              losses_raw = st.get("losses", st.get("perse"))
+              if isinstance(losses_raw, bool) or not isinstance(losses_raw, (int, float)) or losses_raw != losses_raw or abs(losses_raw) == float("inf") or int(losses_raw) != losses_raw or losses_raw < 0:
+                  return False
+              net_raw = st.get("net_units")
+              if isinstance(net_raw, bool) or not isinstance(net_raw, (int, float)) or net_raw != net_raw or abs(net_raw) == float("inf"):
+                  return False
               n, wins = num(r, "n"), num(r, "wins")
               wilson, net = num(r, "wilson_low"), num(r, "net_units")
               roi, avg = num(r, "roi"), num(r, "avg_odds")
@@ -55,15 +64,15 @@ jobs:
               if not (-n <= net <= n * (avg - 1) + n * 0.01 + 0.01 and roi >= -1 and 1 < avg <= 1000):
                   return False
               # ROI frazionario BOOK (1.2 = +120%; wilson 0.8865 = 88.65%) coerente con le unità nette su n giocate da 1 unità.
-              if abs(roi - net / n) > 0.01:
+              if abs(roi - net / n) > 0.00005 + 1e-9:
                   return False
               losses = st.get("losses", st.get("perse"))
-              if losses is not None and losses != n - wins:
+              if losses != n - wins:
                   return False
               for k in ("win_rate", "hit_rate", "win_pct", "win_percentage"):
                   if k in st:
                       wr = st[k]
-                      if not (isinstance(wr, (int, float)) and not isinstance(wr, bool)) or min(abs(wr - wins / n), abs(wr - wins / n * 100)) > 1.0:
+                      if not (isinstance(wr, (int, float)) and not isinstance(wr, bool)) or abs(wr - wins / n) > 0.00005 + 1e-9 and abs(wr - wins / n * 100) > 0.005 + 1e-9:
                           return False
               return True
           rows = [r for r in table if eligible(r)]; safe = sorted(rows, key=lambda r: (-num(r, "wilson_low"), -num(r, "net_units"), str(r.get("config_id") or "")))[:3]; quota = sorted(rows, key=lambda r: (-num(r, "avg_odds"), -num(r, "wilson_low"), str(r.get("config_id") or "")))[:3]
@@ -107,7 +116,8 @@ jobs:
                   return out + "<p style='font-family:Arial,sans-serif;color:#6b7280'>NOT_EVALUABLE — nessuna configurazione con almeno 30 chiuse idonee.</p>"
               for r in rows:
                   # Scheda aggregata storica, non una giocata singola: niente stato IN ATTESA.
-                  nome = esc(mercato(r))
+                  label_book = r.get("label") if isinstance(r.get("label"), str) and r.get("label").strip() else r.get("config_label")
+              nome = esc(label_book.strip()) if isinstance(label_book, str) and label_book.strip() else esc(mercato(r))
                   st = r.get("stats") or {}
                   wins = pick(r, ["wins", "vinte", "won"])
                   losses = pick(r, ["losses", "perse", "lost"])
