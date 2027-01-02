@@ -68,9 +68,8 @@ jobs:
               return True
           rows = [r for r in table if eligible(r)]; safe = sorted(rows, key=lambda r: (-num(r, "wilson_low"), -num(r, "net_units"), str(r.get("config_id") or "")))[:3]; quota = sorted(rows, key=lambda r: (-num(r, "avg_odds"), -num(r, "wilson_low"), str(r.get("config_id") or "")))[:3]
           def pick(r, keys):
-              st = r.get("stats") if isinstance(r, dict) else None
               for k in keys:
-                  v = (st or {}).get(k)
+                  v = (r.get("stats") or {}).get(k) if isinstance(r, dict) else None
                   if isinstance(v, (int, float)) and v == v and abs(v) != float("inf"):
                       return v
               return None
@@ -85,12 +84,27 @@ jobs:
           def mercato(r):
               # Mai ID tecnici o inglese nelle schede: solo nome mercato in italiano.
               raw = " ".join(str(r.get(k, "")) for k in ("label", "name", "market", "mercato", "config", "config_id")).lower()
-              regole = [(r"total_games|totale_game|over_under_games|over/under.*game|games?_total", "Totale game"), (r"total_sets|totale_set|over_under_sets|over/under.*set|sets?_total", "Totale set"), (r"handicap", "Handicap game"), (r"match_winner|vincente|winner|moneyline|h2h|1x2", "Vincente match"), (r"over|under|total|totale", "Totale game")]
-              return next((nome for pat, nome in regole if re.search(pat, raw)), "Vincente match")
+              s = re.sub(r"[^a-z0-9]+", "_", raw).strip("_")
+              regole = [
+                  (r"bet365.*(total|over_under).*(games?|giochi)|(total|over_under).*(games?|giochi).*bet365", "Totale game (Bet365)"),
+                  (r"total_games|totale_game|over_under_games|games?_total|game_total", "Totale game"),
+                  (r"total_sets|totale_set|over_under_sets|sets?_total|set_total", "Totale set"),
+                  (r"player.*(total|over_under).*games?|games?.*player", "Totale game squadra"),
+                  (r"set.*handicap|handicap.*set", "Handicap set"),
+                  (r"game.*handicap|handicap.*game|handicap", "Handicap game"),
+                  (r"match_winner|vincente|winner|moneyline|h2h|1x2", "Vincente match"),
+                  (r"over|under|total|totale", "Totale game"),
+              ]
+              nome = next((nome for pat, nome in regole if re.search(pat, s)), "Vincente match")
+              if "over" in s and "under" not in s and "Totale" in nome:
+                  nome += " Over"
+              elif "under" in s and "over" not in s and "Totale" in nome:
+                  nome += " Under"
+              return nome
           def cards(title, rows):
               out = f"<h2 style='font-family:Arial,sans-serif;font-size:20px;margin:24px 0 8px'>{esc(title)}</h2>"
               if not rows:
-                  return out + "<p style='font-family:Arial,sans-serif;color:#6b7280'>NOT_EVALUABLE: nessuna riga idonea (n≥30, dati completi).</p>"
+                  return out + "<p style='font-family:Arial,sans-serif;color:#6b7280'>NOT_EVALUABLE — nessuna configurazione con almeno 30 chiuse idonee.</p>"
               for r in rows:
                   # Scheda aggregata storica, non una giocata singola: niente stato IN ATTESA.
                   nome = esc(mercato(r))
@@ -107,18 +121,17 @@ jobs:
                   total = wins + losses
                   perc = f"Storico: chiuse {esc(int(closed))} · Vinte {wins / total * 100:.2f}% ({esc(int(wins))}) · Perse {losses / total * 100:.2f}% ({esc(int(losses))})"
                   units_txt = f"Unità nette {num(r, 'net_units'):+.2f} · ROI {num(r, 'roi'):+.2f}% · Wilson (limite inferiore) {num(r, 'wilson_low') * 100:.2f}%"
-                  out += f"""<div style="border:1px solid #e5e7eb;border-left:6px solid #2563eb;border-radius:12px;padding:16px;margin:14px 0;background:#fff">
-                    <div style="display:flex;justify-content:space-between;gap:12px;align-items:start">
-                      <div style="font-size:19px;font-weight:700;color:#111827">{nome}</div>
-                      <span style="font-size:12px;font-weight:700;color:#2563eb">STORICO AGGREGATO</span>
-                    </div>
-                    <div style="margin-top:10px;color:#374151;line-height:1.7">
-                      Soglia <b>{fmt2(r.get('threshold'))}</b> · Quota media <b>{fmt2(st.get('avg_odds'))}</b><br>
-                      {perc}<br>{esc(units_txt)}
-                    </div>
-                  </div>"""
+                  out += (f"<div style='font-family:Arial,sans-serif;border:1px solid #e5e7eb;border-left:6px solid #2563eb;border-radius:12px;padding:16px;margin:14px 0;background:#fff'>"
+                      f"<div style='display:flex;justify-content:space-between;gap:12px;align-items:start'><b>{nome}</b>"
+                      f"<span style='font-size:12px;font-weight:700;color:#2563eb'>STORICO AGGREGATO</span></div>"
+                      f"Soglia <b>{fmt2(r.get('threshold'))}</b> · Quota media <b>{fmt2(st.get('avg_odds'))}</b><br>"
+                      f"{perc}<br>{esc(units_txt)}</div>")
               return out
-          html_body = "<div style='font-family:Arial,sans-serif;max-width:640px;margin:auto;color:#111827'><h1 style='font-size:22px'>🎾 Tennis multipla</h1>" + cards("Prudenti (SAFE) · top 3 per Wilson (n≥30)", safe) + cards("Quota · top 3 per quota media (n≥30)", quota) + "</div>"
+          html_body = ("<div style='font-family:Arial,sans-serif;max-width:640px;margin:auto;color:#111827'>"
+              "<h1 style='font-size:22px'>🎾 Tennis prematch — multiple AAMS</h1>"
+              "<p>Configurazioni con storico aggregato di almeno 30 chiuse.</p>"
+              + cards("Prudenti (SAFE) · top 3 per Wilson (n≥30)", safe)
+              + cards("Quota · top 3 per quota media (n≥30)", quota) + "</div>")
           print(f"safe={len(safe)} quota={len(quota)} eligible={len(rows)}")
           key = os.environ.get("RESEND_API_KEY", "")
           if not key:
